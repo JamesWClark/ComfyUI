@@ -19,6 +19,19 @@ venv*/
 /tests-ui/data/object_info.json
 /user/
 *.log
+
+# Migrated local runtime and user data
+/input-current/
+/output-current/
+/temp-current/
+/user-current/
+/flows/
+/migration-backup-*/
+
+# Local Sage build artifacts and machine metadata
+/sage-build
+/wheels/
+/candidate-runtime.json
 web_custom_versions/
 .DS_Store
 filtered-openapi.yaml
