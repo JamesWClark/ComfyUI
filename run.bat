@@ -8,7 +8,7 @@ set PYTORCH_CUDA_ALLOC_CONF=
 "%~dp0.venv\Scripts\python.exe" "%~dp0main.py" ^
 	--listen 127.0.0.1 ^
 	--port 8189 ^
-	--disable-api-nodes ^
+	--offline ^
 	--user-directory "%~dp0user-current" ^
 	--input-directory "%~dp0input-current" ^
 	--output-directory "%~dp0output-current" ^
