@@ -29,6 +29,7 @@ from comfy_api_nodes.apis.openrouter import (
 from comfy_api_nodes.util import (
     ApiEndpoint,
     bytesio_to_image_tensor,
+    download_url_to_image_tensor,
     get_number_of_images,
     pad_images_to_common_channels,
     sync_op,
@@ -279,16 +280,20 @@ def _extract_text(response: OpenRouterChatResponse) -> str:
     return message.content or ""
 
 
-def _image_data_to_tensor(item: OpenRouterImageData) -> torch.Tensor:
-    try:
-        return bytesio_to_image_tensor(BytesIO(base64.b64decode(item.b64_json)))
-    except Exception as e:
-        raise ValueError(f"OpenRouter returned an image that could not be decoded: {e}") from e
+async def _image_data_to_tensor(cls: type[IO.ComfyNode], item: OpenRouterImageData) -> torch.Tensor:
+    if item.b64_json:
+        try:
+            return bytesio_to_image_tensor(BytesIO(base64.b64decode(item.b64_json)))
+        except Exception as e:
+            raise ValueError(f"OpenRouter returned an image that could not be decoded: {e}") from e
+    if item.url:
+        return await download_url_to_image_tensor(item.url, cls=cls)
+    raise ValueError("OpenRouter returned an image with neither inline data nor a URL.")
 
 
-def _extract_images(response: OpenRouterImageResponse) -> torch.Tensor:
+async def _extract_images(cls: type[IO.ComfyNode], response: OpenRouterImageResponse) -> torch.Tensor:
     _raise_on_error(response.error)
-    tensors = [_image_data_to_tensor(item) for item in response.data or [] if item.b64_json]
+    tensors = [await _image_data_to_tensor(cls, item) for item in response.data or [] if item.b64_json or item.url]
     if not tensors:
         raise ValueError("OpenRouter returned no image.")
     return torch.cat(pad_images_to_common_channels(tensors))
@@ -433,7 +438,9 @@ _IMAGE_SIZES: dict[str, dict[str, tuple[int, int]]] = {
         "3:4": (1312, 1760),
     },
 }
-_IMAGE_ASPECT_RATIOS = list(_IMAGE_SIZES["1K"])
+_IMAGE_AUTO_ASPECT_RATIO = "auto"
+_IMAGE_ASPECT_RATIOS = [*_IMAGE_SIZES["1K"], _IMAGE_AUTO_ASPECT_RATIO]
+_IMAGE_AUTO_OUTPUT_SIZE = _IMAGE_SIZES["1.5K"]["1:1"]
 _IMAGE_PROMPT_MAX_CHARS = 20000
 _IMAGE_MAX_REFERENCES = 5
 _IMAGE_REFERENCE_MAX_PIXELS = 2048 * 2048
@@ -459,14 +466,16 @@ def _image_model_option(spec: _ImageModelSpec) -> IO.DynamicCombo.Option:
                 "aspect_ratio",
                 options=_IMAGE_ASPECT_RATIOS,
                 default="1:1",
-                tooltip="Aspect ratio of the generated image, also applied when reference images are connected.",
+                tooltip="Aspect ratio of the generated image, also applied when reference images are connected. "
+                "'auto' lets the model choose the ratio for text to image (rendered at the 1.5K size) and keeps "
+                "the aspect ratio of the first reference image when editing.",
             ),
             IO.Combo.Input(
                 "resolution",
                 options=list(_IMAGE_SIZES),
                 default="1K",
                 tooltip="Output size tier. 1K is about 1 megapixel (1:1 is 1024x1024, 16:9 is 1360x768); "
-                "1.5K is about 2.3 megapixels (1:1 is 1536x1536, 16:9 is 2048x1152).",
+                "1.5K is about 2.3 megapixels (1:1 is 1536x1536, 16:9 is 2048x1152). Ignored when aspect_ratio is 'auto'.",
             ),
             IO.Autogrow.Input(
                 "images",
@@ -504,6 +513,7 @@ def _image_price_badge_jsonata() -> str:
         ratio_tokens = ", ".join(f'"{ratio}": {_image_tokens(w, h)}' for ratio, (w, h) in table.items())
         size_tables.append(f'"{tier.lower()}": {{{ratio_tokens}}}')
     default_out = _image_tokens(*_IMAGE_SIZES["1K"]["1:1"])
+    auto_out = _image_tokens(*_IMAGE_AUTO_OUTPUT_SIZE)
     ref_max_tokens = _IMAGE_REFERENCE_MAX_PIXELS // 1024
     return (
         "(\n"
@@ -521,7 +531,8 @@ def _image_price_badge_jsonata() -> str:
         "    ? ($length($prompt) + 2 * $count($match($prompt, /[^\\x00-\\x7F]/))) / 4 : 0;\n"
         '  $table := $type($res) = "string" ? $lookup($outTokens, $res) : null;\n'
         '  $sized := ($type($table) = "object" and $type($ar) = "string") ? $lookup($table, $ar) : null;\n'
-        f'  $out := $type($sized) = "number" ? $sized : {default_out};\n'
+        f'  $out := $ar = "{_IMAGE_AUTO_ASPECT_RATIO}" ? ($refs > 0 ? {default_out} : {auto_out})'
+        f' : ($type($sized) = "number" ? $sized : {default_out});\n'
         "  $r ? ($refs > 0 ? {\n"
         '    "type": "range_usd",\n'
         '    "min_usd": ($promptTokens * $r[0] + $out * $r[2]) * 1.43 / 1000000,\n'
@@ -581,7 +592,11 @@ class OpenRouterImageNode(IO.ComfyNode):
         prompt: str = model["prompt"]
         validate_string(prompt, strip_whitespace=True, min_length=1)
         validate_string(prompt, strip_whitespace=False, max_length=_IMAGE_PROMPT_MAX_CHARS)
-        width, height = _IMAGE_SIZES[model["resolution"]][model["aspect_ratio"]]
+        aspect_ratio: str = model["aspect_ratio"]
+        size: str | None = None
+        if aspect_ratio != _IMAGE_AUTO_ASPECT_RATIO:
+            width, height = _IMAGE_SIZES[model["resolution"]][aspect_ratio]
+            size = f"{width}x{height}"
 
         reference_images = [
             image for images in (model.get("images") or {}).values() if images is not None for image in images
@@ -607,14 +622,16 @@ class OpenRouterImageNode(IO.ComfyNode):
             cls,
             ApiEndpoint(path=OPENROUTER_IMAGES_ENDPOINT, method="POST"),
             response_model=OpenRouterImageResponse,
+            asset_urls=True,
             data=OpenRouterImageRequest(
                 model=slug,
                 prompt=prompt,
-                size=f"{width}x{height}",
+                aspect_ratio=aspect_ratio if size is None else None,
+                size=size,
                 input_references=input_references,
             ),
         )
-        return IO.NodeOutput(_extract_images(response))
+        return IO.NodeOutput(await _extract_images(cls, response))
 
 
 class OpenRouterExtension(ComfyExtension):
