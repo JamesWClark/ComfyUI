@@ -5,7 +5,7 @@ This fork uses a locally built SageAttention wheel because the project does not 
 ## Runtime Baseline
 
 - Original Sage qualification: ComfyUI 0.34.2 at `169fcf35a2fc163fec31338b816503ddac0d3fcf`
-- Current merged checkout: ComfyUI 0.35.0 at `97cd2d5318abd1cfe5e1e93f57787b72b0b5f19c`; startup quick-test passes, and the real-workflow benchmark remains pending.
+- Current merged checkout: ComfyUI 0.45.0 at `4397cf3afa91a15718baf4d58c860ab2b709e2bf` (comfy-kitchen 0.2.41, comfy-aimdo 0.6.0); startup quick-test passes with `Using sage attention`, and the real-workflow benchmark remains pending.
 - Python: 3.10.11, 64-bit
 - PyTorch: 2.9.1+cu130
 - Triton for Windows: 3.5.1.post24
