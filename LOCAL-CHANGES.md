@@ -15,6 +15,12 @@ There are no separate SDPA or Comfy Kitchen/Triton launcher profiles. Triton rem
 - Candidate-only Python additions are listed in [requirements-candidate.txt](requirements-candidate.txt).
 - The real-workflow performance benchmark remains a local qualification task.
 
+## ONNX Runtime GPU (DWPose)
+
+- Torch is `2.9.1+cu130`, but `onnxruntime-gpu` 1.23.2 is a CUDA 12 build. CUDA 13 ORT wheels exist only for Python 3.11+, and this venv is Python 3.10.
+- `run.bat` prepends the venv's `nvidia\*\bin` CUDA 12 runtime folders (cuBLAS, cudart, cuFFT, cuRAND, NVRTC, nvJitLink) to `PATH` so ORT's `CUDAExecutionProvider` loads. cuDNN is intentionally left out; ORT shares torch's already-loaded cuDNN 9.
+- The startup warning `PyTorch 2.9.1+cu130 does not support CUDA 12.x` comes from the DWPose node and is expected; it does not mean ORT fell back to CPU.
+
 ## Runtime data boundary
 
 The following remain machine-local and are ignored by Git:
