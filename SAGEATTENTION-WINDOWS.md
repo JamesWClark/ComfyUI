@@ -1,5 +1,7 @@
 # SageAttention 2.2.0 Windows Build
 
+> **Superseded for the current runtime.** `run.bat` now uses `.venv313` (Python 3.13), which installs woct0rdho's prebuilt ABI3 wheel `sageattention-2.2.0+cu130torch2.9.1.post6-cp310-abi3-win_amd64.whl` instead of a local build; see [LOCAL-CHANGES.md](LOCAL-CHANGES.md). On `.venv313` it passed the same FP16/BF16 smoke test (FP16 mean absolute error versus SDPA 0.000425, max 0.006348) and the `--quick-test-for-ci` startup with `Using sage attention`. The procedure below is kept for the legacy Python 3.10 `.venv` and for rebuilding if a matching prebuilt wheel is ever unavailable.
+
 This fork uses a locally built SageAttention wheel because the project does not publish an official Windows wheel matching this runtime.
 
 ## Runtime Baseline
